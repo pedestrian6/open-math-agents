@@ -53,13 +53,8 @@ theorem mem_big (n : ℕ) (G : SimpleGraph (Fin n))
 def M (i : Fin 35) : ℕ := [7, 11, 19, 35, 67, 13, 21, 37, 69, 25, 41, 73, 49, 81, 97, 14, 22, 38, 70, 26, 42, 74, 50,
     82, 98, 28, 44, 76, 52, 84, 100, 56, 88, 104, 112].getD i 0
 
-def KG : SimpleGraph (Fin 35) where
-  Adj i j := i ≠ j ∧ M i &&& M j = 0
-  symm := ⟨fun i j h => ⟨h.1.symm, by rw [Nat.land_comm]; exact h.2⟩⟩
-  loopless := ⟨fun i h => h.1 rfl⟩
-
-instance : DecidableRel KG.Adj := fun i j =>
-  inferInstanceAs (Decidable (i ≠ j ∧ M i &&& M j = 0))
+/-- Vertices are triples of a seven-element set. Disjoint triples are adjacent. -/
+abbrev KG : SimpleGraph (Fin 35) := .fromRel fun i j => M i &&& M j = 0
 
 def close (a b : Fin 35) : Bool :=
   let x := M a &&& M b
@@ -69,17 +64,18 @@ lemma cs : ∀ a b : Fin 35, close a b = true →
     a = b ∨ KG.Adj a b ∨ ∃ c, KG.Adj a c ∧ KG.Adj c b := by
   decide +kernel
 
-def kb : Bool :=
-  (List.finRange 35).all fun u => ((List.finRange 35).filter fun v => decide (KG.Adj u v)).all fun v =>
-    (List.finRange 35).all fun w => ((List.finRange 35).filter fun x => decide (KG.Adj w x)).all fun x =>
-      close u w || close u x || close v w || close v x
-
-lemma key (u v w x : Fin 35) (huv : KG.Adj u v) (hwx : KG.Adj w x) :
-    close u w || close u x || close v w || close v x := by
-  have : kb = true := by decide +kernel
-  simp only [kb, List.all_eq_true, List.mem_finRange, true_implies, List.mem_filter,
-    decide_eq_true_eq, and_imp] at this
-  exact this u v huv w x hwx
+/-- Every two edges have endpoints at distance at most two. Enumerate the four neighbors
+of each vertex, and use `close` as the decidable certificate for the two endpoints. -/
+private theorem near_endpoints (u v w x : Fin 35) (huv : KG.Adj u v) (hwx : KG.Adj w x) :
+    ∃ a ∈ ({u, v} : Set _), ∃ b ∈ ({w, x} : Set _), close a b = true := by
+  let neighbors (u : Fin 35) := (List.finRange 35).filter fun v => decide (KG.Adj u v)
+  have checked : (List.finRange 35).all (fun u => (neighbors u).all fun v =>
+      (List.finRange 35).all fun w => (neighbors w).all fun x =>
+        [u, v].any fun a => [w, x].any fun b => close a b) = true := by decide +kernel
+  simp only [List.all_eq_true, List.mem_finRange, true_implies, neighbors, List.mem_filter,
+    decide_eq_true_eq, and_imp, List.any_eq_true] at checked
+  obtain ⟨a, ha, b, hb, hc⟩ := checked u v huv w x hwx
+  exact ⟨a, by simpa using ha, b, by simpa using hb, hc⟩
 
 theorem OMA.solution : type_of% @Erdos934.erdos_934.variants.ccjk_conjecture_false := by
   intro H
@@ -90,22 +86,15 @@ theorem OMA.solution : type_of% @Erdos934.erdos_934.variants.ccjk_conjecture_fal
     by_contra hlt
     obtain ⟨u, v, w, x, huv, hwx, h⟩ := hm 35 KG (fun v => by
       rw [← coe_neighborFinset, Set.ncard_coe_finset, card_neighborFinset_eq_degree, hdeg]) (by
-      have := KG.sum_degrees_eq_twice_card_edges
-      simp only [hdeg, sum_const, card_univ, Fintype.card_fin, smul_eq_mul] at this
       rw [← coe_edgeFinset, Set.ncard_coe_finset]
-      omega)
+      exact le_trans (by omega : m ≤ 70) (by decide +kernel))
     have nf : ∀ a b, close a b = true → ¬ ((3 : ℕ) : ℕ∞) ≤ KG.edist a b := fun a b hc h3 => by
       obtain ⟨h1, h2, h3⟩ := two_lt_edist_iff.1 (lt_of_lt_of_le (by norm_num) h3)
       rcases cs a b hc with h | h | ⟨c, hc1, hc2⟩
       · exact h1 h
       · exact h2 h
       · exact (Set.eq_empty_iff_forall_notMem.1 h3) c ((mem_commonNeighbors _).2 ⟨hc1, hc2.symm⟩)
-    have hk := key u v w x huv hwx
-    simp only [Bool.or_eq_true] at hk
-    rcases hk with ((hk | hk) | hk) | hk
-    · exact nf _ _ hk (h u (by simp) w (by simp))
-    · exact nf _ _ hk (h u (by simp) x (by simp))
-    · exact nf _ _ hk (h v (by simp) w (by simp))
-    · exact nf _ _ hk (h v (by simp) x (by simp))
+    obtain ⟨a, ha, b, hb, hc⟩ := near_endpoints u v w x huv hwx
+    exact nf a b hc (h a ha b hb)
   norm_num at h1
   omega
